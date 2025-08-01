@@ -1,0 +1,67 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Rust API Documentation Server
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        RUST_LOG: info
+        DATABASE_TYPE: sqlite
+        DATABASE_URL: sqlite:/tmp/app.db
+        DATABASE_NAME: rust_api_docs
+
+Resources:
+  RustApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: target/lambda/rust-api-docs/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - x86_64
+      Events:
+        RootApi:
+          Type: Api
+          Properties:
+            Path: /
+            Method: ANY
+        ProxyApi:
+          Type: Api
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+      Environment:
+        Variables:
+          RUST_LOG: info
+          DATABASE_TYPE: sqlite
+          DATABASE_URL: sqlite:/tmp/app.db
+          DATABASE_NAME: rust_api_docs
+
+  # DynamoDB table for production use
+  UserTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-users"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+Outputs:
+  RustApiUrl:
+    Description: "API Gateway endpoint URL for Rust API"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+    Export:
+      Name: !Sub "${AWS::StackName}-ApiUrl"
+  
+  RustApiDocsUrl:
+    Description: "API Documentation URL"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/docs"
+    Export:
+      Name: !Sub "${AWS::StackName}-DocsUrl"

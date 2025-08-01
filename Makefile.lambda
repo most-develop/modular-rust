@@ -1,0 +1,181 @@
+# Rust API Documentation Server - Multi-target Deployment
+.PHONY: help build run test clean build-lambda build-server deploy deploy-lambda deploy-server
+
+# Variables
+STACK_NAME ?= rust-api-docs
+REGION ?= us-east-1
+PROFILE ?= default
+
+help: ## Show this help message
+	@echo "Available commands:"
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+# Development
+build: ## Build the regular server application
+	cargo build
+
+build-release: ## Build the regular server in release mode
+	cargo build --release
+
+build-lambda: ## Build the Lambda version
+	@echo "Building Lambda version..."
+	@cp Cargo.toml Cargo.toml.backup
+	@cp Cargo-lambda.toml Cargo.toml
+	cargo build --release --bin bootstrap
+	@mv Cargo.toml.backup Cargo.toml
+	@echo "✅ Lambda build complete"
+
+build-server: ## Build the regular server version (default)
+	@echo "Building server version..."
+	@echo "Ensuring regular Cargo.toml is in place..."
+	cargo build --release
+	@echo "✅ Server build complete"
+
+run: ## Run the application locally
+	cargo run
+
+run-lambda-local: ## Run Lambda version locally for testing (deprecated - use dev-lambda)
+	@echo "Use 'make dev-lambda' instead"
+	@exit 1
+
+test: ## Run tests
+	cargo test
+
+check: ## Check code without building
+	cargo check
+
+fmt: ## Format code
+	cargo fmt
+
+clippy: ## Run clippy linter
+	cargo clippy -- -D warnings
+
+clean: ## Clean build artifacts
+	cargo clean
+	rm -rf target/
+
+# Lambda/SAM
+install-lambda-deps: ## Install required dependencies for Lambda build
+	@echo "Installing cargo-lambda..."
+	cargo install cargo-lambda
+
+lambda-build: install-lambda-deps ## Build for AWS Lambda using cargo-lambda
+	@echo "Building for Lambda with cargo-lambda..."
+	@cp Cargo.toml Cargo.toml.backup
+	@cp Cargo-lambda.toml Cargo.toml
+	cargo lambda build --release
+	@mv Cargo.toml.backup Cargo.toml
+	@echo "✅ Lambda build with cargo-lambda complete"
+
+sam-build: lambda-build ## Build SAM application
+	sam build
+
+sam-local-start: sam-build ## Start SAM local API
+	sam local start-api
+
+sam-local-invoke: sam-build ## Invoke Lambda function locally
+	sam local invoke RustApiFunction
+
+sam-validate: ## Validate SAM template
+	sam validate
+
+# Deployment
+deploy-lambda-dev: sam-build ## Deploy Lambda to development environment
+	sam deploy \
+		--stack-name $(STACK_NAME)-lambda-dev \
+		--region $(REGION) \
+		--profile $(PROFILE) \
+		--capabilities CAPABILITY_IAM \
+		--no-confirm-changeset \
+		--no-fail-on-empty-changeset \
+		--parameter-overrides Environment=dev
+
+deploy-lambda-prod: sam-build ## Deploy Lambda to production environment
+	sam deploy \
+		--stack-name $(STACK_NAME)-lambda-prod \
+		--region $(REGION) \
+		--profile $(PROFILE) \
+		--capabilities CAPABILITY_IAM \
+		--no-confirm-changeset \
+		--no-fail-on-empty-changeset \
+		--parameter-overrides Environment=prod
+
+deploy-lambda: deploy-lambda-dev ## Default Lambda deploy to development
+
+deploy-server: build-server ## Deploy to regular server (Docker/VM)
+	@echo "Building Docker image for server deployment..."
+	docker build -t rust-api-docs-server .
+	@echo "✅ Server image ready for deployment"
+	@echo "To deploy: docker run -p 3000:3000 rust-api-docs-server"
+
+# Quick commands
+dev: build run ## Build and run server locally
+
+dev-lambda: ## Build and run Lambda locally
+	@echo "Testing Lambda version locally..."
+	@cp Cargo.toml Cargo.toml.backup
+	@cp Cargo-lambda.toml Cargo.toml
+	cargo build --bin bootstrap
+	@mv Cargo.toml.backup Cargo.toml
+	@echo "Starting Lambda test server..."
+	./target/debug/bootstrap
+
+# Switch commands
+switch-to-lambda: ## Switch to Lambda configuration
+	@cp Cargo.toml Cargo.toml.backup
+	@cp Cargo-lambda.toml Cargo.toml
+	@echo "✅ Switched to Lambda configuration"
+
+switch-to-server: ## Switch back to server configuration
+	@if [ -f Cargo.toml.backup ]; then mv Cargo.toml.backup Cargo.toml; fi
+	@echo "✅ Switched to server configuration"
+
+restore-cargo: ## Restore original Cargo.toml if something goes wrong
+	@if [ -f Cargo.toml.backup ]; then mv Cargo.toml.backup Cargo.toml; echo "✅ Cargo.toml restored"; else echo "❌ No backup found"; fi
+
+# Container commands
+docker-server: ## Build and run server in Docker
+	docker build -t rust-api-docs-server .
+	docker run -p 3000:3000 -e RUST_LOG=info rust-api-docs-server
+
+# Monitoring
+logs-lambda: ## Tail Lambda logs
+	sam logs --stack-name $(STACK_NAME)-lambda-dev --region $(REGION) --profile $(PROFILE) --tail
+
+# Cleanup
+delete-lambda-dev: ## Delete Lambda development stack
+	sam delete --stack-name $(STACK_NAME)-lambda-dev --region $(REGION) --profile $(PROFILE) --no-prompts
+
+# Prerequisites check
+check-prereqs: ## Check if required tools are installed
+	@echo "Checking prerequisites..."
+	@command -v cargo >/dev/null 2>&1 || { echo "cargo is required but not installed. Aborting." >&2; exit 1; }
+	@command -v docker >/dev/null 2>&1 || { echo "Docker is required but not installed. Aborting." >&2; exit 1; }
+	@echo "✅ Basic prerequisites are installed!"
+
+check-lambda-prereqs: check-prereqs ## Check Lambda-specific prerequisites
+	@command -v sam >/dev/null 2>&1 || { echo "SAM CLI is required for Lambda deployment. Install: brew install aws-sam-cli" >&2; exit 1; }
+	@command -v aws >/dev/null 2>&1 || { echo "AWS CLI is required for Lambda deployment. Install: brew install awscli" >&2; exit 1; }
+	@echo "✅ Lambda prerequisites are installed!"
+
+# Info
+info: ## Show project information
+	@echo "🦀 Rust API Documentation Server"
+	@echo "================================"
+	@echo ""
+	@echo "📦 Build Options:"
+	@echo "  make build-server     - Build for regular server deployment"
+	@echo "  make build-lambda     - Build for AWS Lambda deployment"
+	@echo ""
+	@echo "🚀 Deploy Options:"
+	@echo "  make deploy-server    - Deploy as Docker container"
+	@echo "  make deploy-lambda    - Deploy to AWS Lambda"
+	@echo ""
+	@echo "🔧 Development:"
+	@echo "  make dev              - Run server locally"
+	@echo "  make dev-lambda       - Test Lambda version locally"
+	@echo ""
+	@echo "Current Configuration:"
+	@echo "  Stack Name: $(STACK_NAME)"
+	@echo "  Region: $(REGION)"
+	@echo "  Profile: $(PROFILE)"
