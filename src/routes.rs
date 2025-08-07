@@ -5,6 +5,7 @@ use axum::{
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::database::AppState;
 use crate::handlers::{hello, health, root, create_user, get_users, get_user_by_id, update_user, delete_user};
 use crate::models::{HelloResponse, HealthResponse, User, CreateUserRequest, UsersResponse};
 
@@ -46,7 +47,7 @@ use crate::models::{HelloResponse, HealthResponse, User, CreateUserRequest, User
 )]
 pub struct ApiDoc;
 
-pub fn create_router() -> Router {
+pub fn create_router() -> Router<AppState> {
     Router::new()
         // System routes
         .route("/", get(root))

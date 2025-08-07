@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
+use validator::Validate;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct HelloResponse {
@@ -39,11 +40,13 @@ pub struct User {
     pub updated_at: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema, Validate, Clone)]
 pub struct CreateUserRequest {
     /// User's full name
+    #[validate(length(min = 1, max = 100, message = "Name must be between 1 and 100 characters"))]
     pub name: String,
     /// User's email address
+    #[validate(email(message = "Invalid email format"))]
     pub email: String,
 }
 

@@ -2,6 +2,7 @@ mod config;
 mod database;
 mod error;
 mod handlers;
+mod middleware;
 mod models;
 mod routes;
 
@@ -10,7 +11,7 @@ use tracing::{info, error};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use config::Config;
-use database::initialize_database;
+use database::{AppState, initialize_database};
 use routes::create_router;
 
 #[tokio::main]
@@ -32,19 +33,26 @@ async fn main() -> Result<()> {
     info!("Database type: {:?}", config.database.db_type);
     info!("Database URL: {}", config.database.url);
 
-    // Initialize database singleton
-    match initialize_database(config.database.clone()).await {
-        Ok(_) => {
-            info!("✅ Database singleton initialized successfully");
+    // Create application state with dependency injection
+    let app_state = match AppState::new(config.database.clone()).await {
+        Ok(state) => {
+            info!("✅ Application state initialized successfully");
+            state
         }
         Err(e) => {
-            error!("❌ Failed to initialize database: {}", e);
-            return Err(e);
+            error!("❌ Failed to initialize application state: {}", e);
+            return Err(e.into());
         }
+    };
+
+    // Initialize legacy database singleton for backward compatibility
+    if let Err(e) = initialize_database(config.database.clone()).await {
+        error!("❌ Failed to initialize legacy database: {}", e);
+        return Err(e.into());
     }
 
-    // Create application router
-    let app = create_router();
+    // Create application router with state
+    let app = create_router().with_state(app_state);
 
     // Start the server
     let listener = match tokio::net::TcpListener::bind(&config.server_address()).await {

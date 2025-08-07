@@ -1,12 +1,13 @@
 use axum::{
-    extract::Path,
+    extract::{Path, State},
     http::StatusCode,
     Json,
 };
 use tracing::info;
 
-use crate::database::Database;
-use crate::error::ApiResult;
+use crate::database::AppState;
+use crate::error::{ApiResult, AppError};
+use crate::middleware::ValidatedJson;
 use crate::models::{HelloResponse, HealthResponse, User, CreateUserRequest, UsersResponse};
 
 /// Say Hello endpoint
@@ -34,13 +35,10 @@ pub async fn hello() -> ApiResult<Json<HelloResponse>> {
     ),
     tag = "system"
 )]
-pub async fn health() -> ApiResult<Json<HealthResponse>> {
+pub async fn health(State(state): State<AppState>) -> ApiResult<Json<HealthResponse>> {
     info!("Health check endpoint called");
     
-    let db = Database::get_instance().await;
-    let user_count = db.get_user_count().await
-        .map_err(|e| crate::error::ApiError::internal_server_error(&format!("Database error: {}", e)))?;
-    
+    let user_count = state.db.get_user_count().await?;
     let response = HealthResponse::new(user_count);
     Ok(Json(response))
 }
@@ -50,9 +48,9 @@ pub async fn health() -> ApiResult<Json<HealthResponse>> {
     get,
     path = "/",
     responses(
-        (status = 200, description = "API Information", body = HelloResponse)
+        (status = 200, description = "Root endpoint", body = HelloResponse)
     ),
-    tag = "system"
+    tag = "greetings"
 )]
 pub async fn root() -> ApiResult<Json<HelloResponse>> {
     info!("Root endpoint called");
@@ -70,18 +68,18 @@ pub async fn root() -> ApiResult<Json<HelloResponse>> {
     request_body = CreateUserRequest,
     responses(
         (status = 201, description = "User created successfully", body = User),
-        (status = 400, description = "Invalid request")
+        (status = 400, description = "Invalid request"),
+        (status = 409, description = "User already exists")
     ),
     tag = "users"
 )]
 pub async fn create_user(
-    Json(user_request): Json<CreateUserRequest>,
+    State(state): State<AppState>,
+    ValidatedJson(user_request): ValidatedJson<CreateUserRequest>,
 ) -> ApiResult<(StatusCode, Json<User>)> {
     info!("Creating user: {}", user_request.name);
     
-    let db = Database::get_instance().await;
-    let user = db.create_user(user_request).await
-        .map_err(|e| crate::error::ApiError::internal_server_error(&format!("Failed to create user: {}", e)))?;
+    let user = state.db.create_user(user_request).await?;
     
     Ok((StatusCode::CREATED, Json(user)))
 }
@@ -95,12 +93,10 @@ pub async fn create_user(
     ),
     tag = "users"
 )]
-pub async fn get_users() -> ApiResult<Json<UsersResponse>> {
+pub async fn get_users(State(state): State<AppState>) -> ApiResult<Json<UsersResponse>> {
     info!("Getting all users");
     
-    let db = Database::get_instance().await;
-    let users = db.get_all_users().await
-        .map_err(|e| crate::error::ApiError::internal_server_error(&format!("Failed to get users: {}", e)))?;
+    let users = state.db.get_all_users().await?;
     
     let response = UsersResponse::new(users);
     Ok(Json(response))
@@ -120,17 +116,14 @@ pub async fn get_users() -> ApiResult<Json<UsersResponse>> {
     tag = "users"
 )]
 pub async fn get_user_by_id(
+    State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<User>> {
     info!("Getting user by ID: {}", id);
     
-    let db = Database::get_instance().await;
-    let user = db.get_user_by_id(&id).await
-        .map_err(|e| crate::error::ApiError::internal_server_error(&format!("Database error: {}", e)))?;
-    
-    match user {
+    match state.db.get_user_by_id(&id).await? {
         Some(user) => Ok(Json(user)),
-        None => Err(crate::error::ApiError::not_found(&format!("User with ID {} not found", id))),
+        None => Err(AppError::UserNotFound { id }.into()),
     }
 }
 
@@ -144,23 +137,21 @@ pub async fn get_user_by_id(
     request_body = CreateUserRequest,
     responses(
         (status = 200, description = "User updated successfully", body = User),
+        (status = 400, description = "Invalid request"),
         (status = 404, description = "User not found")
     ),
     tag = "users"
 )]
 pub async fn update_user(
+    State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(user_request): Json<CreateUserRequest>,
+    ValidatedJson(user_request): ValidatedJson<CreateUserRequest>,
 ) -> ApiResult<Json<User>> {
     info!("Updating user: {}", id);
     
-    let db = Database::get_instance().await;
-    let user = db.update_user(&id, user_request).await
-        .map_err(|e| crate::error::ApiError::internal_server_error(&format!("Failed to update user: {}", e)))?;
-    
-    match user {
+    match state.db.update_user(&id, user_request).await? {
         Some(user) => Ok(Json(user)),
-        None => Err(crate::error::ApiError::not_found(&format!("User with ID {} not found", id))),
+        None => Err(AppError::UserNotFound { id }.into()),
     }
 }
 
@@ -178,17 +169,16 @@ pub async fn update_user(
     tag = "users"
 )]
 pub async fn delete_user(
+    State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     info!("Deleting user: {}", id);
     
-    let db = Database::get_instance().await;
-    let deleted = db.delete_user(&id).await
-        .map_err(|e| crate::error::ApiError::internal_server_error(&format!("Failed to delete user: {}", e)))?;
+    let deleted = state.db.delete_user(&id).await?;
     
     if deleted {
         Ok(StatusCode::NO_CONTENT)
     } else {
-        Err(crate::error::ApiError::not_found(&format!("User with ID {} not found", id)))
+        Err(AppError::UserNotFound { id }.into())
     }
 }

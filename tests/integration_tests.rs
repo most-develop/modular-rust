@@ -3,19 +3,19 @@ use axum::{
     http::{Request, StatusCode},
 };
 use tower::ServiceExt;
-use rust_api_docs::{create_router, database, config::{DatabaseConfig, DatabaseType}};
+use rust_api_docs::{create_router, database::{AppState}, config::{DatabaseConfig, DatabaseType}};
 
 #[tokio::test]
 async fn test_hello_endpoint() {
     // Initialize database for testing with SQLite in-memory
     let config = DatabaseConfig {
         db_type: DatabaseType::SQLite,
-        url: ":memory:".to_string(),
+        url: "sqlite::memory:".to_string(),
         database_name: "test_db".to_string(),
     };
-    database::initialize_database(config).await.expect("Failed to initialize database");
+    let app_state = AppState::new(config).await.expect("Failed to initialize app state");
     
-    let app = create_router();
+    let app = create_router().with_state(app_state);
 
     let response = app
         .oneshot(
@@ -35,12 +35,12 @@ async fn test_health_endpoint() {
     // Initialize database for testing with SQLite in-memory
     let config = DatabaseConfig {
         db_type: DatabaseType::SQLite,
-        url: ":memory:".to_string(),
+        url: "sqlite::memory:".to_string(),
         database_name: "test_db".to_string(),
     };
-    database::initialize_database(config).await.expect("Failed to initialize database");
+    let app_state = AppState::new(config).await.expect("Failed to initialize app state");
     
-    let app = create_router();
+    let app = create_router().with_state(app_state);
 
     let response = app
         .oneshot(
@@ -60,12 +60,12 @@ async fn test_root_endpoint() {
     // Initialize database for testing with SQLite in-memory
     let config = DatabaseConfig {
         db_type: DatabaseType::SQLite,
-        url: ":memory:".to_string(),
+        url: "sqlite::memory:".to_string(),
         database_name: "test_db".to_string(),
     };
-    database::initialize_database(config).await.expect("Failed to initialize database");
+    let app_state = AppState::new(config).await.expect("Failed to initialize app state");
     
-    let app = create_router();
+    let app = create_router().with_state(app_state);
 
     let response = app
         .oneshot(
